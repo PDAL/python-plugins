@@ -49,6 +49,9 @@
 
 #include "Support.hpp"
 
+#include <future>
+#include <thread>
+
 using namespace pdal;
 using namespace pdal::plang;
 
@@ -396,6 +399,25 @@ TEST_F(PythonFilterTest, redirector_module)
     EXPECT_EQ(PyRun_SimpleString("import redirector\n"
         "assert not hasattr(redirector, 'write')\n"
         "assert not hasattr(redirector, 'flush')\n"), 0);
+}
+
+// A filter can run on a thread other than the one that initialized Python.
+TEST_F(PythonFilterTest, other_thread)
+{
+    std::packaged_task<std::vector<double>()> task(
+        []{ return runScript("  outs['X'] = ins['X'] + 1\n"); });
+    std::future<std::vector<double>> result = task.get_future();
+    std::thread thread(std::move(task));
+
+    if (result.wait_for(std::chrono::seconds(60)) != std::future_status::ready)
+    {
+        // The thread can't be stopped.
+        thread.detach();
+        FAIL() << "Filter is waiting for the GIL.";
+    }
+    thread.join();
+    EXPECT_EQ(result.get(),
+        (std::vector<double>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}));
 }
 
 TEST_F(PythonFilterTest, pipelineJSON)
