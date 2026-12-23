@@ -323,6 +323,26 @@ TEST_F(PythonFilterTest, restore_stdout)
     python("sys.stdout = sys.__stdout__\ndel sys.kept\n");
 }
 
+// Scripts with the same module name share a module, so loading the second one
+// replaces the function of the first.
+TEST_F(PythonFilterTest, shared_module_name)
+{
+    Script script1("def f(ins,outs):\n  return True\n", "Shared", "f");
+    Script script2("def f(ins,outs):\n  return False\n", "Shared", "f");
+    Invocation invocation1(script1, MetadataNode(), "");
+    {
+        gil_scoped_acquire acquire;
+        // The caller's reference and the module's.
+        EXPECT_GE(Py_REFCNT(invocation1.m_function), 2);
+    }
+    Invocation invocation2(script2, MetadataNode(), "");
+
+    PointTable table;
+    PointViewPtr view(new PointView(table));
+    EXPECT_TRUE(invocation1.execute(view, MetadataNode()));
+    EXPECT_FALSE(invocation2.execute(view, MetadataNode()));
+}
+
 TEST_F(PythonFilterTest, pipelineJSON)
 {
     PipelineManager manager;
