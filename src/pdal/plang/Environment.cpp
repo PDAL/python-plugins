@@ -44,6 +44,7 @@
 #include <pdal/util/FileUtils.hpp>
 #include <pdal/util/Utils.hpp>
 
+#include <memory>
 #include <sstream>
 #include <mutex>
 
@@ -118,19 +119,14 @@ EnvironmentPtr Environment::get()
 
     auto init = []()
     {
-        PyGILState_STATE gstate;
-
         // If the interpreter is already initialized, we need to
         // grab the GIL and hold it before we go do any Python
         // stuff
-        bool alreadyInitialized(Py_IsInitialized());
-        if (alreadyInitialized)
-            gstate = PyGILState_Ensure();
+        std::unique_ptr<gil_scoped_acquire> acquire;
+        if (Py_IsInitialized())
+            acquire.reset(new gil_scoped_acquire);
 
         g_environment = new Environment();
-
-        if (alreadyInitialized)
-            PyGILState_Release(gstate);
     };
     std::call_once(flag, init);
     return g_environment;
@@ -139,20 +135,17 @@ EnvironmentPtr Environment::get()
 
 Environment::Environment()
 {
-    // This awfulness is due to the import_array MACRO that returns a value
-    // in some cases and returns nothing at other times.  Defining
-    // NUMPY_IMPORT_ARRAY_RETVAL to nothing makes it so we don't ever return
-    // a value.  The function needs to be stuck in a function to deal with
-    // the return.
+    // The numpy C API is a table of functions that's null until it's imported,
+    // so we can't go on without it.
     auto initNumpy = []()
     {
-
 #if NPY_ABI_VERSION < 0x02000000
-        _import_array();
+        int status = _import_array();
 #else
-        PyArray_ImportNumPyAPI();
+        int status = PyArray_ImportNumPyAPI();
 #endif
-        return ;
+        if (status < 0)
+            throw pdal_error("Unable to import numpy: " + getTraceback());
     };
 
     if (!Py_IsInitialized())
