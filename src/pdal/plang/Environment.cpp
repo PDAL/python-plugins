@@ -37,6 +37,7 @@
 #endif
 
 #include "Environment.hpp"
+#include "PyRef.hpp"
 #include "Redirector.hpp"
 
 
@@ -90,8 +91,8 @@ std::string readPythonString(PyObject* dict, const std::string& key)
     {
         // Either of these can fail, such as when a string contains a lone
         // surrogate, which can't be encoded as UTF-8.
-        PyObject* r = PyObject_Str(o);
-        const char *d = r ? PyUnicode_AsUTF8AndSize(r, NULL) : nullptr;
+        pdal::plang::PyRef r(PyObject_Str(o));
+        const char *d = r ? PyUnicode_AsUTF8AndSize(r.get(), NULL) : nullptr;
         if (!d)
             throw pdal::pdal_error("Unable to read '" + key +
                 "' of output metadata: " + pdal::plang::getTraceback());
@@ -246,10 +247,10 @@ std::string getTraceback()
             PyObject* l = PyList_GetItem(output, i);
             if (!l)
                 throw pdal::pdal_error("unable to get list item in getTraceback");
-            PyObject* r = PyObject_Repr(l);
+            PyRef r(PyObject_Repr(l));
             if (!r)
                 throw pdal::pdal_error("unable to get repr in getTraceback");
-            const char *d = PyUnicode_AsUTF8AndSize(r, NULL);
+            const char *d = PyUnicode_AsUTF8AndSize(r.get(), NULL);
             if (d)
                 mssg << d;
         }
@@ -257,13 +258,14 @@ std::string getTraceback()
         // clean up
         Py_XDECREF(args);
         Py_XDECREF(output);
+        Py_DECREF(tracebackModule);
     }
     else if (value != NULL)
     {
-        PyObject* r = PyObject_Repr(value);
+        PyRef r(PyObject_Repr(value));
         if (!r)
             throw pdal::pdal_error("couldn't make string representation of traceback value");
-        const char *d = PyUnicode_AsUTF8AndSize(r, NULL);
+        const char *d = PyUnicode_AsUTF8AndSize(r.get(), NULL);
         if (d)
             mssg << d;
     }
@@ -281,31 +283,49 @@ std::string getTraceback()
 // Returns a new reference.
 PyObject *fromMetadata(MetadataNode m)
 {
-    auto getString = [](const std::string& s)
+    PyRef data(PyDict_New());
+    if (!data)
+        throw pdal_error(getTraceback());
+
+    // Neither dictionaries nor lists take over the reference to an added item.
+    auto setItem = [&data](const char *key, PyObject *o)
+    {
+        PyRef item(o);
+        if (!item || PyDict_SetItemString(data.get(), key, item.get()))
+            throw pdal_error(getTraceback());
+    };
+    auto setString = [&setItem](const char *key, const std::string& s)
     {
         PyObject *o = PyUnicode_FromString(s.data());
         if (!o)
+        {
+            PyErr_Clear();
             o = PyUnicode_FromString("<INVALID UNICODE>");
-        return o;
+        }
+        setItem(key, o);
     };
 
-    PyObject *data = PyDict_New();
-
-    PyDict_SetItemString(data, "name", getString(m.name()));
-    PyDict_SetItemString(data, "value", getString(m.value()));
-    PyDict_SetItemString(data, "type", getString(m.type()));
-    PyDict_SetItemString(data, "description", getString(m.description()));
+    setString("name", m.name());
+    setString("value", m.value());
+    setString("type", m.type());
+    setString("description", m.description());
 
     MetadataNodeList children = m.children();
     if (children.size())
     {
-        PyObject *submeta = PyList_New(0);
+        PyRef submeta(PyList_New(0));
+        if (!submeta)
+            throw pdal_error(getTraceback());
         for (MetadataNode& child : children)
-            PyList_Append(submeta, fromMetadata(child));
-        PyDict_SetItemString(data, "children", submeta);
+        {
+            PyRef item(fromMetadata(child));
+            if (PyList_Append(submeta.get(), item.get()))
+                throw pdal_error(getTraceback());
+        }
+        setItem("children", submeta.release());
     }
 
-    return data;
+    return data.release();
 }
 
 
