@@ -160,26 +160,16 @@ void Invocation::compile()
 }
 
 
-// creates a Python variable pointing to a (one dimensional) C array
-// Returns a new reference to the numpy array.
-PyObject * Invocation::addArray(std::string const& name, uint8_t* data,
-    Dimension::Type t, point_count_t count)
+// Returns a new reference to an uninitialized one-dimensional numpy array.
+// The array owns its data, as a script can keep the array after it returns.
+PyObject *Invocation::newArray(Dimension::Type t, point_count_t count)
 {
-    npy_intp mydims = count;
-    int nd = 1;
-    npy_intp* dims = &mydims;
-    npy_intp stride = Dimension::size(t);
-    npy_intp* strides = &stride;
-
-#ifdef NPY_ARRAY_CARRAY
-    int flags = NPY_ARRAY_CARRAY;
-#else
-    int flags = NPY_CARRAY;
-#endif
-
-    const int pyDataType = plang::Environment::getPythonDataType(t);
-    return PyArray_New(&PyArray_Type, nd, dims, pyDataType, strides, data,
-        0, flags, NULL);
+    npy_intp dims = count;
+    PyObject *array = PyArray_SimpleNew(1, &dims,
+        plang::Environment::getPythonDataType(t));
+    if (!array)
+        throw pdal_error(getTraceback());
+    return array;
 }
 
 
@@ -399,20 +389,16 @@ PyObject *Invocation::prepareData(PointViewPtr& view)
         Dimension::Id d = *di;
         const Dimension::Detail *dd = layout->dimDetail(d);
         Dimension::Type dimType = view->dimType(d);
-        void *data = malloc(dd->size() * view->size());
-        char *p = (char *)data;
+        PyObject *array = newArray(dd->type(), view->size());
+        char *p = PyArray_BYTES((PyArrayObject *)array);
         for (PointId idx = 0; idx < view->size(); ++idx)
         {
             view->getField((char*)p, d, dimType, idx);
             p += dd->size();
         }
         std::string name = layout->dimName(*di);
-        PyObject *array = addArray(name, (uint8_t *)data, dd->type(),
-            view->size());
         PyDict_SetItemString(arrays, name.c_str(), array);
-
-        m_pyInputArrays.push_back(array);  // Hold for de-referencing.
-        m_numpyBuffers.push_back(data);    // Hold for deallocation
+        Py_DECREF(array);  // Now owned by the dictionary.
     }
 
     MetadataNode layoutMeta = view->layout()->toMetadata();
@@ -498,11 +484,6 @@ void Invocation::extractData(PointViewPtr& view, PyObject *arrays)
             p += size;
         }
     }
-
-    // Clean up the input buffers.
-    for (void *b : m_numpyBuffers)
-        free(b);
-    m_numpyBuffers.clear();
 }
 
 

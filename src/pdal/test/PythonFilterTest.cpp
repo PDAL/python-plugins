@@ -139,19 +139,18 @@ TEST_F(PythonFilterTest, PythonFilterTest_test1)
 namespace
 {
 
-// Run a script on ten points whose X is 0 through 9 and return the X values.
-std::vector<double> runScript(const std::string& body)
+// Run a script on views of ten points whose X is 0 through 9 and return the X
+// values.
+std::vector<double> runSource(const std::string& source, size_t numViews = 1)
 {
-    FauxReader reader;
     Options readerOps;
     readerOps.add("bounds", BOX3D(0.0, 0.0, 0.0, 9.0, 9.0, 9.0));
     readerOps.add("count", 10);
     readerOps.add("mode", "ramp");
-    reader.setOptions(readerOps);
+    std::vector<std::unique_ptr<FauxReader>> readers;
 
     Options opts;
-    opts.add("source", "import numpy as np\n"
-        "def myfunc(ins,outs):\n" + body + "  return True\n");
+    opts.add("source", source);
     opts.add("module", "MyModule");
     opts.add("function", "myfunc");
 
@@ -160,17 +159,29 @@ std::vector<double> runScript(const std::string& body)
     if (!filter)
         throw pdal::pdal_error("Unable to create filters.python");
     filter->setOptions(opts);
-    filter->setInput(reader);
+    for (size_t i = 0; i < numViews; ++i)
+    {
+        readers.emplace_back(new FauxReader);
+        readers.back()->setOptions(readerOps);
+        filter->setInput(*readers.back());
+    }
 
     PointTable table;
     filter->prepare(table);
     PointViewSet viewSet = filter->execute(table);
-    PointViewPtr view = *viewSet.begin();
 
     std::vector<double> x;
-    for (PointId i = 0; i < view->size(); ++i)
-        x.push_back(view->getFieldAs<double>(Dimension::Id::X, i));
+    for (const PointViewPtr& view : viewSet)
+        for (PointId i = 0; i < view->size(); ++i)
+            x.push_back(view->getFieldAs<double>(Dimension::Id::X, i));
     return x;
+}
+
+// Run the body of a script's function.
+std::vector<double> runScript(const std::string& body)
+{
+    return runSource("import numpy as np\n"
+        "def myfunc(ins,outs):\n" + body + "  return True\n");
 }
 
 } // unnamed namespace
@@ -206,6 +217,23 @@ TEST_F(PythonFilterTest, noncontiguous_mask)
         "  mask[::2] = True\n"
         "  outs['Mask'] = mask[::2]\n"),
         (std::vector<double>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
+}
+
+// A script can keep its input arrays after it returns.
+TEST_F(PythonFilterTest, keep_input)
+{
+    std::vector<double> x = runSource(
+        "saved = []\n"
+        "def myfunc(ins,outs):\n"
+        "  assert ins['X'].flags.owndata\n"
+        "  saved.append(ins['X'])\n"
+        "  outs['X'] = saved[0] + 10 * len(saved)\n"
+        "  return True\n", 2);
+
+    std::vector<double> expected;
+    for (int i = 10; i < 30; ++i)
+        expected.push_back(i);
+    EXPECT_EQ(x, expected);
 }
 
 TEST_F(PythonFilterTest, pipelineJSON)
