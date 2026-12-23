@@ -236,6 +236,26 @@ TEST_F(PythonFilterTest, keep_input)
     EXPECT_EQ(x, expected);
 }
 
+// Only numbers can be stored in a dimension.
+TEST_F(PythonFilterTest, output_type)
+{
+    // These all have eight-byte elements, like X.
+    EXPECT_THROW(runScript("  outs['X'] = np.array([object()] * 10)\n"),
+        pdal_error);
+    EXPECT_THROW(runScript("  outs['X'] = np.full(10, 1j, dtype='c8')\n"),
+        pdal_error);
+    EXPECT_THROW(runScript("  outs['X'] = np.full(10, b'a', dtype='S8')\n"),
+        pdal_error);
+    EXPECT_THROW(runScript("  outs['X'] = np.zeros(10, dtype='M8[s]')\n"),
+        pdal_error);
+}
+
+TEST_F(PythonFilterTest, mask_type)
+{
+    EXPECT_THROW(runScript("  outs['Mask'] = [True] * 10\n"), pdal_error);
+    EXPECT_THROW(runScript("  outs['Mask'] = None\n"), pdal_error);
+}
+
 TEST_F(PythonFilterTest, pipelineJSON)
 {
     PipelineManager manager;
