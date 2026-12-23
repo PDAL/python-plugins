@@ -257,12 +257,15 @@ namespace
 {
 
 // A script can return an array whose elements aren't adjacent in memory, such
-// as a[::-1], a[::2] or the result of np.broadcast_to(). Get one that can be
-// read sequentially. The array is only copied if necessary.
+// as a[::-1], a[::2] or the result of np.broadcast_to(), or that isn't in
+// native byte order. Get one that can be read sequentially. The array is only
+// copied if necessary.
 PyRef contiguousArray(PyObject *array)
 {
     PyArrayObject *arr = (PyArrayObject *)array;
-    PyRef contiguous((PyObject *)PyArray_GETCONTIGUOUS(arr));
+    // PyArray_FromArray() takes the reference to the type.
+    PyRef contiguous(PyArray_FromArray(arr,
+        PyArray_DescrFromType(PyArray_TYPE(arr)), NPY_ARRAY_CARRAY_RO));
     if (!contiguous)
         throw pdal_error(getTraceback());
     return contiguous;
