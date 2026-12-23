@@ -256,6 +256,28 @@ TEST_F(PythonFilterTest, mask_type)
     EXPECT_THROW(runScript("  outs['Mask'] = None\n"), pdal_error);
 }
 
+// Reporting a script's exception doesn't release it more than once.
+TEST_F(PythonFilterTest, exception_references)
+{
+    gil_scoped_acquire acquire;
+
+    PyObject *globals = PyModule_GetDict(PyImport_AddModule("__main__"));
+    PyRun_SimpleString("error = ValueError('test')");
+    PyObject *error = PyDict_GetItemString(globals, "error");
+    ASSERT_TRUE(error);
+
+    Py_ssize_t count = Py_REFCNT(error);
+    for (int i = 0; i < 5; ++i)
+    {
+        PyObject *result = PyRun_String("raise error.with_traceback(None)",
+            Py_file_input, globals, globals);
+        EXPECT_FALSE(result);
+        EXPECT_NE(getTraceback().find("ValueError"), std::string::npos);
+    }
+    EXPECT_EQ(Py_REFCNT(error), count);
+    PyRun_SimpleString("del error");
+}
+
 TEST_F(PythonFilterTest, pipelineJSON)
 {
     PipelineManager manager;
