@@ -343,6 +343,21 @@ TEST_F(PythonFilterTest, shared_module_name)
     EXPECT_FALSE(invocation2.execute(view, MetadataNode()));
 }
 
+// Functions that don't take exactly two arguments.
+TEST_F(PythonFilterTest, function_arguments)
+{
+    // Only input arrays.
+    EXPECT_EQ(runSource("def myfunc(ins):\n  return True\n").size(), 10u);
+
+    EXPECT_THROW(runSource("def myfunc():\n  return True\n"), pdal_error);
+    EXPECT_THROW(runSource("def myfunc(*args):\n  return True\n"),
+        pdal_error);
+    EXPECT_THROW(runSource("def myfunc(a, b, c):\n  return True\n"),
+        pdal_error);
+    // inspect can't get the arguments of this.
+    EXPECT_THROW(runSource("myfunc = int\n"), pdal_error);
+}
+
 TEST_F(PythonFilterTest, pipelineJSON)
 {
     PipelineManager manager;
