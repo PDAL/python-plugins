@@ -194,6 +194,8 @@ void Redirector::set_stdout(stdout_write_type write, stdout_flush_type flush)
     {
         m_stdout_saved =
             PySys_GetObject(const_cast<char*>("stdout")); // borrowed
+        // Replacing sys.stdout below could release the only reference.
+        Py_XINCREF(m_stdout_saved);
         m_stdout = StdoutType.tp_new(&StdoutType, 0, 0);
     }
 
@@ -211,7 +213,17 @@ void Redirector::reset_stdout()
 
     if (m_stdout_saved)
         PySys_SetObject(const_cast<char*>("stdout"), m_stdout_saved);
+    Py_XDECREF(m_stdout_saved);
+    m_stdout_saved = 0;
 
+    if (m_stdout)
+    {
+        // A script can keep a reference to sys.stdout, so make sure it can't
+        // write to a stream that no longer exists.
+        Stdout* impl = reinterpret_cast<Stdout*>(m_stdout);
+        impl->write = nullptr;
+        impl->flush = nullptr;
+    }
     Py_XDECREF(m_stdout);
     m_stdout = 0;
     PyGILState_Release(gstate);
