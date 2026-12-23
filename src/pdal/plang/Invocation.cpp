@@ -33,6 +33,7 @@
 ****************************************************************************/
 
 #include "Invocation.hpp"
+#include "PyRef.hpp"
 
 #include <pdal/util/Algorithm.hpp>
 
@@ -44,41 +45,28 @@
 
 namespace
 {
+
+using pdal::plang::PyRef;
+
 int argCount(PyObject *function)
 {
-    // New object.
-    PyObject *module = PyImport_ImportModule("inspect");
+    PyRef module(PyImport_ImportModule("inspect"));
     if (!module)
         throw pdal::pdal_error(pdal::plang::getTraceback());
 
     // Owned by module.
-    PyObject *dictionary = PyModule_GetDict(module);
+    PyObject *dictionary = PyModule_GetDict(module.get());
     // Owned by dictionary.
     PyObject *getargFunc = PyDict_GetItemString(dictionary, "getfullargspec");
 
-    // New object.
-    PyObject *inArgs = PyTuple_New(1);
-
-    // SetItem takes reference.  Increment so that the function argument isn't
-    // lost.
-    Py_INCREF(function);
-    PyTuple_SetItem(inArgs, 0, function);
-
-    // OutArgs returns a new object.
-    PyObject *outArgs = PyObject_CallObject(getargFunc, inArgs);
+    PyRef outArgs(PyObject_CallFunctionObjArgs(getargFunc, function, NULL));
     if (!outArgs)
         throw pdal::pdal_error("Unable to get the arguments of the function: " +
             pdal::plang::getTraceback());
     // Owned by tuple.
-    PyObject *arglist = PyTuple_GetItem(outArgs, (Py_ssize_t)0);
+    PyObject *arglist = PyTuple_GetItem(outArgs.get(), (Py_ssize_t)0);
 
-    int count = (int)PyList_Size(arglist);
-
-    Py_DECREF(module);
-    Py_DECREF(inArgs);
-    Py_DECREF(outArgs);
-
-    return count;
+    return (int)PyList_Size(arglist);
 }
 
 
@@ -93,14 +81,13 @@ pdal::StringList dictKeys(PyObject *arrays)
         while (PyDict_Next(arrays, &pos, &key, &value))
         {
             // Fails if the key isn't a string or can't be encoded.
-            PyObject *utf8 = PyUnicode_AsUTF8String(key);
+            PyRef utf8(PyUnicode_AsUTF8String(key));
             if (!utf8)
                 throw pdal::pdal_error("Invalid name of output array: " +
                     pdal::plang::getTraceback());
-            const char* p = PyBytes_AsString(utf8);
+            const char* p = PyBytes_AsString(utf8.get());
             if (p)
                 keys.push_back(p);
-            Py_DECREF(utf8);
         }
     }
     return keys;
@@ -108,15 +95,16 @@ pdal::StringList dictKeys(PyObject *arrays)
 
 
 
-// Add an object to the module if it doesn't aready have it.
-// Module takes ownership of the added object.
-void addGlobalObject(PyObject* module, PyObject* obj, const std::string& name)
+// Add an object to the module, replacing any object with the same name.
+void addGlobalObject(PyObject* module, const PyRef& obj,
+    const std::string& name)
 {
     if (!module || !obj)
         return;
 
-    if (PyModule_AddObject(module, name.c_str(), obj))
-        throw pdal::pdal_error("Unable to set" + name + "global");
+    if (PyObject_SetAttrString(module, name.c_str(), obj.get()))
+        throw pdal::pdal_error("Unable to set " + name + " global: " +
+            pdal::plang::getTraceback());
 }
 
 } // unnamed namespace
@@ -132,7 +120,17 @@ Invocation::Invocation(const Script& script, MetadataNode m,
 {
     Environment::get();
     gil_scoped_acquire acquire;
-    compile();
+    try
+    {
+        compile();
+    }
+    catch (...)
+    {
+        // The destructor isn't called if the constructor throws.
+        Py_XDECREF(m_function);
+        Py_XDECREF(m_module);
+        throw;
+    }
 }
 
 
@@ -204,10 +202,9 @@ bool Invocation::execute(PointViewPtr& v, MetadataNode stageMetadata)
     if (!m_module)
         throw pdal_error("No code has been compiled");
 
-    PyObject *inArrays = prepareData(v);
-    PyObject *outArrays(nullptr);
+    PyRef inArrays(prepareData(v));
+    PyRef outArrays;
 
-    // New object.
     Py_ssize_t numArgs = argCount(m_function);
     if (numArgs < 1)
         throw pdal_error("Function must have an argument for the input "
@@ -216,43 +213,38 @@ bool Invocation::execute(PointViewPtr& v, MetadataNode stageMetadata)
         throw pdal_error("Only two arguments -- ins and outs "
             "numpy arrays -- can be passed!");
 
-    PyObject *scriptArgs = PyTuple_New(numArgs);
-
-    // inArrays and outArrays are owned by scriptArgs here.
-    PyTuple_SetItem(scriptArgs, 0, inArrays);
     if (numArgs > 1)
     {
-        outArrays = PyDict_New();
-        PyTuple_SetItem(scriptArgs, 1, outArrays);
+        outArrays.reset(PyDict_New());
+        if (!outArrays)
+            throw pdal_error(getTraceback());
     }
 
-    PyObject *scriptResult = PyObject_CallObject(m_function, scriptArgs);
+    // A null outArrays ends the argument list.
+    PyRef scriptResult(PyObject_CallFunctionObjArgs(m_function, inArrays.get(),
+        outArrays.get(), NULL));
     if (!scriptResult)
         throw pdal_error(getTraceback());
-    if (!PyBool_Check(scriptResult))
+    if (!PyBool_Check(scriptResult.get()))
         throw pdal_error("User function return value not boolean.");
 
     // There are no output arrays if the function only takes one argument.
     PyObject *maskArray = outArrays ?
-        PyDict_GetItemString(outArrays, "Mask") : nullptr;
+        PyDict_GetItemString(outArrays.get(), "Mask") : nullptr;
     if (maskArray)
     {
-        if (PyDict_Size(outArrays) > 1)
+        if (PyDict_Size(outArrays.get()) > 1)
             throw pdal_error("'Mask' output array must be the only "
                 "output array.");
         v = maskData(v, maskArray);
     }
     else
-        extractData(v, outArrays);
+        extractData(v, outArrays.get());
     extractMetadata(stageMetadata);
 
     // This looks weird, but booleans are implemented as static objects,
     // allowing this comparison (Py_True is a pointer to the "true" object.)
-    bool ok = scriptResult == Py_True;
-
-    Py_DECREF(scriptArgs);
-    Py_DECREF(scriptResult);
-    return ok;
+    return scriptResult.get() == Py_True;
 }
 
 
@@ -264,20 +256,13 @@ bool Invocation::execute(PointViewPtr& v, MetadataNode stageMetadata)
 namespace
 {
 
-struct PyDecRef
-{
-    void operator()(PyArrayObject *arr) const
-    { Py_XDECREF(arr); }
-};
-using ArrayPtr = std::unique_ptr<PyArrayObject, PyDecRef>;
-
 // A script can return an array whose elements aren't adjacent in memory, such
 // as a[::-1], a[::2] or the result of np.broadcast_to(). Get one that can be
 // read sequentially. The array is only copied if necessary.
-ArrayPtr contiguousArray(PyObject *array)
+PyRef contiguousArray(PyObject *array)
 {
     PyArrayObject *arr = (PyArrayObject *)array;
-    ArrayPtr contiguous((PyArrayObject *)PyArray_GETCONTIGUOUS(arr));
+    PyRef contiguous((PyObject *)PyArray_GETCONTIGUOUS(arr));
     if (!contiguous)
         throw pdal_error(getTraceback());
     return contiguous;
@@ -357,58 +342,30 @@ PyObject *Invocation::extractArray(PyObject *array, std::string const& name,
 
 
 // Wrap a string in a python JSON object.
-// Returns a new reference.
-PyObject* getPyJSON(std::string const& s)
+PyRef getPyJSON(std::string const& s)
 {
     if (s.empty())
-        return nullptr;
+        return PyRef();
 
-    // New ref. Transferred to tuple below.
-    PyObject* raw_json = PyUnicode_FromString(s.c_str());
-    if (!raw_json)
-        throw pdal_error(getTraceback());
-
-    PyObject* json_module = PyImport_ImportModule("json");
+    PyRef json_module(PyImport_ImportModule("json"));
     if (!json_module)
         throw pdal_error(getTraceback());
 
-    // Owned by module.
-    PyObject* json_mod_dict = PyModule_GetDict(json_module);
-    if (!json_mod_dict)
-        throw pdal_error(getTraceback());
-
-    // Owned by dict.
-    PyObject* loads_func = PyDict_GetItemString(json_mod_dict, "loads");
+    PyRef loads_func(PyObject_GetAttrString(json_module.get(), "loads"));
     if (!loads_func)
         throw pdal_error(getTraceback());
 
-    // New ref.
-    PyObject* json_args = PyTuple_New(1);
+    PyRef json_args(Py_BuildValue("(s)", s.c_str()));
     if (!json_args)
         throw pdal_error(getTraceback());
 
-    // Ref transferred to tuple.
-    if (PyTuple_SetItem(json_args, 0, raw_json))
+    PyRef kwargs(Py_BuildValue("{s:O}", "strict", Py_False));
+    if (!kwargs)
         throw pdal_error(getTraceback());
 
-    // New ref.
-    PyObject* strict = PyDict_New();
-    if (!strict)
-        throw pdal_error(getTraceback());
-
-    if (PyDict_SetItemString(strict, "strict", Py_False))
-        throw pdal_error(getTraceback());
-
-    // New reference.
-    PyObject* json = PyObject_Call(loads_func, json_args, strict);
-
-    // Yes, these will leak with a "throw" above.  Not worth doing anything
-    // about it.
-    Py_DECREF(json_args);
-    Py_DECREF(strict);
+    PyRef json(PyObject_Call(loads_func.get(), json_args.get(), kwargs.get()));
     if (!json)
         throw pdal_error(getTraceback());
-
     return json;
 }
 
@@ -420,34 +377,37 @@ PyObject *Invocation::prepareData(PointViewPtr& view)
     PointLayoutPtr layout(view->table().layout());
     Dimension::IdList const& dims = layout->dims();
 
-    PyObject *arrays = PyDict_New();
+    PyRef arrays(PyDict_New());
+    if (!arrays)
+        throw pdal_error(getTraceback());
     for (auto di = dims.begin(); di != dims.end(); ++di)
     {
         Dimension::Id d = *di;
         const Dimension::Detail *dd = layout->dimDetail(d);
         Dimension::Type dimType = view->dimType(d);
-        PyObject *array = newArray(dd->type(), view->size());
-        char *p = PyArray_BYTES((PyArrayObject *)array);
+        PyRef array(newArray(dd->type(), view->size()));
+        char *p = PyArray_BYTES((PyArrayObject *)array.get());
         for (PointId idx = 0; idx < view->size(); ++idx)
         {
             view->getField((char*)p, d, dimType, idx);
             p += dd->size();
         }
         std::string name = layout->dimName(*di);
-        PyDict_SetItemString(arrays, name.c_str(), array);
-        Py_DECREF(array);  // Now owned by the dictionary.
+        if (PyDict_SetItemString(arrays.get(), name.c_str(), array.get()))
+            throw pdal_error(getTraceback());
     }
 
     MetadataNode layoutMeta = view->layout()->toMetadata();
     MetadataNode srsMeta = view->spatialReference().toMetadata();
 
-    addGlobalObject(m_module, plang::fromMetadata(m_inputMetadata), "metadata");
+    addGlobalObject(m_module, PyRef(plang::fromMetadata(m_inputMetadata)),
+        "metadata");
     addGlobalObject(m_module, getPyJSON(m_pdalargs), "pdalargs");
     addGlobalObject(m_module, getPyJSON(Utils::toJSON(layoutMeta)), "schema");
     addGlobalObject(m_module, getPyJSON(Utils::toJSON(srsMeta)),
         "spatialreference");
 
-    return arrays;
+    return arrays.release();
 }
 
 
@@ -473,8 +433,8 @@ PointViewPtr Invocation::maskData(PointViewPtr& view, PyObject *maskArray)
         throw pdal_error("Mask array much be the same length as the input "
             "data.");
 
-    ArrayPtr contiguous = contiguousArray(maskArray);
-    char *p = PyArray_BYTES(contiguous.get());
+    PyRef contiguous = contiguousArray(maskArray);
+    char *p = PyArray_BYTES((PyArrayObject *)contiguous.get());
     point_count_t idx = 0;
     while (idx < arraySize)
     {
@@ -515,9 +475,9 @@ void Invocation::extractData(PointViewPtr& view, PyObject *arrays)
         size_t size = dd->size();
         size_t arrSize(0);
         PyObject* numpyArray = PyDict_GetItemString(arrays, name.c_str());
-        ArrayPtr contiguous = contiguousArray(
+        PyRef contiguous = contiguousArray(
             extractArray(numpyArray, name, dd->type(), arrSize));
-        char *p = PyArray_BYTES(contiguous.get());
+        char *p = PyArray_BYTES((PyArrayObject *)contiguous.get());
         for (PointId idx = 0; idx < arrSize; ++idx)
         {
             view->setField(d, dd->type(), idx, (void *)p);
