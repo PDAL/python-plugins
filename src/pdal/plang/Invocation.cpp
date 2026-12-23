@@ -199,6 +199,8 @@ PyObject *Invocation::newArray(Dimension::Type t, point_count_t count)
 
 bool Invocation::execute(PointViewPtr& v, MetadataNode stageMetadata)
 {
+    gil_scoped_acquire acquire;
+
     if (!m_module)
         throw pdal_error("No code has been compiled");
 
