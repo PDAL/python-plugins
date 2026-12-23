@@ -59,7 +59,6 @@ private:
     virtual void prepared(PointTableRef table);
     virtual void ready(PointTableRef table);
     virtual PointViewSet run(PointViewPtr view);
-    virtual void done(PointTableRef table);
 
     std::unique_ptr<plang::Script> m_script;
     std::unique_ptr<plang::Invocation> m_pythonMethod;
