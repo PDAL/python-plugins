@@ -145,7 +145,8 @@ static struct PyModuleDef redirectordef = {
     "redirector",     /* m_name */
     "redirector.Stdout objects",  /* m_doc */
     -1,                  /* m_size */
-    Stdout_methods,    /* m_methods */
+    // Stdout_methods can only be called with a Stdout object, not the module.
+    NULL,                /* m_methods */
     NULL,                /* m_reload */
     NULL,                /* m_traverse */
     NULL,                /* m_clear */

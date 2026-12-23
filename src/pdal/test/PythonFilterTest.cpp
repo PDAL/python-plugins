@@ -389,6 +389,15 @@ TEST_F(PythonFilterTest, invalid_metadata)
     runScript("  global out_metadata\n  del out_metadata\n");
 }
 
+// write() and flush() are methods of redirector.Stdout, not of the module.
+TEST_F(PythonFilterTest, redirector_module)
+{
+    gil_scoped_acquire acquire;
+    EXPECT_EQ(PyRun_SimpleString("import redirector\n"
+        "assert not hasattr(redirector, 'write')\n"
+        "assert not hasattr(redirector, 'flush')\n"), 0);
+}
+
 TEST_F(PythonFilterTest, pipelineJSON)
 {
     PipelineManager manager;
