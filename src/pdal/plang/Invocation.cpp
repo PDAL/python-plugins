@@ -49,7 +49,7 @@ int argCount(PyObject *function)
     // New object.
     PyObject *module = PyImport_ImportModule("inspect");
     if (!module)
-        return false;
+        throw pdal::pdal_error(pdal::plang::getTraceback());
 
     // Owned by module.
     PyObject *dictionary = PyModule_GetDict(module);
@@ -66,6 +66,9 @@ int argCount(PyObject *function)
 
     // OutArgs returns a new object.
     PyObject *outArgs = PyObject_CallObject(getargFunc, inArgs);
+    if (!outArgs)
+        throw pdal::pdal_error("Unable to get the arguments of the function: " +
+            pdal::plang::getTraceback());
     // Owned by tuple.
     PyObject *arglist = PyTuple_GetItem(outArgs, (Py_ssize_t)0);
 
@@ -200,11 +203,14 @@ bool Invocation::execute(PointViewPtr& v, MetadataNode stageMetadata)
 
     // New object.
     Py_ssize_t numArgs = argCount(m_function);
-    PyObject *scriptArgs = PyTuple_New(numArgs);
-
+    if (numArgs < 1)
+        throw pdal_error("Function must have an argument for the input "
+            "numpy arrays.");
     if (numArgs > 2)
         throw pdal_error("Only two arguments -- ins and outs "
             "numpy arrays -- can be passed!");
+
+    PyObject *scriptArgs = PyTuple_New(numArgs);
 
     // inArrays and outArrays are owned by scriptArgs here.
     PyTuple_SetItem(scriptArgs, 0, inArrays);
@@ -220,7 +226,9 @@ bool Invocation::execute(PointViewPtr& v, MetadataNode stageMetadata)
     if (!PyBool_Check(scriptResult))
         throw pdal_error("User function return value not boolean.");
 
-    PyObject *maskArray = PyDict_GetItemString(outArrays, "Mask");
+    // There are no output arrays if the function only takes one argument.
+    PyObject *maskArray = outArrays ?
+        PyDict_GetItemString(outArrays, "Mask") : nullptr;
     if (maskArray)
     {
         if (PyDict_Size(outArrays) > 1)
