@@ -36,6 +36,8 @@
 
 #include <pdal/util/Algorithm.hpp>
 
+#include <memory>
+
 #define NO_IMPORT_ARRAY
 #include <numpy/ndarrayobject.h>
 
@@ -238,8 +240,34 @@ bool Invocation::execute(PointViewPtr& v, MetadataNode stageMetadata)
   #define PyDataType_ELSIZE(descr) ((descr)->elsize)
 #endif
 
-// Returns a pointer to the data in Numpy array, 'array'.
-void *Invocation::extractArray(PyObject *array, std::string const& name,
+namespace
+{
+
+struct PyDecRef
+{
+    void operator()(PyArrayObject *arr) const
+    { Py_XDECREF(arr); }
+};
+using ArrayPtr = std::unique_ptr<PyArrayObject, PyDecRef>;
+
+// A script can return an array whose elements aren't adjacent in memory, such
+// as a[::-1], a[::2] or the result of np.broadcast_to(). Get one that can be
+// read sequentially. The array is only copied if necessary.
+ArrayPtr contiguousArray(PyObject *array)
+{
+    PyArrayObject *arr = (PyArrayObject *)array;
+    ArrayPtr contiguous((PyArrayObject *)PyArray_GETCONTIGUOUS(arr));
+    if (!contiguous)
+        throw pdal_error(getTraceback());
+    return contiguous;
+}
+
+} // unnamed namespace
+
+
+// Check that 'array' is a Numpy array that can be stored in a dimension of
+// type 't'.
+PyObject *Invocation::extractArray(PyObject *array, std::string const& name,
     Dimension::Type t, size_t& num_elements)
 {
     if (!array)
@@ -250,7 +278,6 @@ void *Invocation::extractArray(PyObject *array, std::string const& name,
 
     PyArrayObject* arr = (PyArrayObject*)array;
 
-    npy_intp zero = 0;
     PyArray_Descr *dtype = PyArray_DESCR(arr);
 
     npy_intp nDims = PyArray_NDIM(arr);
@@ -298,7 +325,7 @@ void *Invocation::extractArray(PyObject *array, std::string const& name,
             "dimension data type of '" << name << "' is not pdal::Floating.";
         throw pdal_error(oss.str());
     }
-    return PyArray_GetPtr(arr, &zero);
+    return array;
 }
 
 
@@ -407,7 +434,6 @@ PointViewPtr Invocation::maskData(PointViewPtr& view, PyObject *maskArray)
 
     PyArrayObject* arr = (PyArrayObject*)maskArray;
 
-    npy_intp zero = 0;
     PyArray_Descr *dtype = PyArray_DESCR(arr);
 
     npy_intp nDims = PyArray_NDIM(arr);
@@ -421,7 +447,8 @@ PointViewPtr Invocation::maskData(PointViewPtr& view, PyObject *maskArray)
         throw pdal_error("Mask array much be the same length as the input "
             "data.");
 
-    char *p = (char *)PyArray_GetPtr(arr, &zero);
+    ArrayPtr contiguous = contiguousArray(maskArray);
+    char *p = PyArray_BYTES(contiguous.get());
     point_count_t idx = 0;
     while (idx < arraySize)
     {
@@ -462,8 +489,9 @@ void Invocation::extractData(PointViewPtr& view, PyObject *arrays)
         size_t size = dd->size();
         size_t arrSize(0);
         PyObject* numpyArray = PyDict_GetItemString(arrays, name.c_str());
-        void *data = extractArray(numpyArray, name, dd->type(), arrSize);
-        char *p = (char *)data;
+        ArrayPtr contiguous = contiguousArray(
+            extractArray(numpyArray, name, dd->type(), arrSize));
+        char *p = PyArray_BYTES(contiguous.get());
         for (PointId idx = 0; idx < arrSize; ++idx)
         {
             view->setField(d, dd->type(), idx, (void *)p);

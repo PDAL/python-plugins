@@ -136,6 +136,78 @@ TEST_F(PythonFilterTest, PythonFilterTest_test1)
     EXPECT_DOUBLE_EQ(statsZ.maximum(), 3.14);
 }
 
+namespace
+{
+
+// Run a script on ten points whose X is 0 through 9 and return the X values.
+std::vector<double> runScript(const std::string& body)
+{
+    FauxReader reader;
+    Options readerOps;
+    readerOps.add("bounds", BOX3D(0.0, 0.0, 0.0, 9.0, 9.0, 9.0));
+    readerOps.add("count", 10);
+    readerOps.add("mode", "ramp");
+    reader.setOptions(readerOps);
+
+    Options opts;
+    opts.add("source", "import numpy as np\n"
+        "def myfunc(ins,outs):\n" + body + "  return True\n");
+    opts.add("module", "MyModule");
+    opts.add("function", "myfunc");
+
+    StageFactory f;
+    Stage* filter(f.createStage("filters.python"));
+    if (!filter)
+        throw pdal::pdal_error("Unable to create filters.python");
+    filter->setOptions(opts);
+    filter->setInput(reader);
+
+    PointTable table;
+    filter->prepare(table);
+    PointViewSet viewSet = filter->execute(table);
+    PointViewPtr view = *viewSet.begin();
+
+    std::vector<double> x;
+    for (PointId i = 0; i < view->size(); ++i)
+        x.push_back(view->getFieldAs<double>(Dimension::Id::X, i));
+    return x;
+}
+
+} // unnamed namespace
+
+// Output arrays whose elements aren't adjacent in memory.
+TEST_F(PythonFilterTest, noncontiguous_output)
+{
+    // Negative stride
+    EXPECT_EQ(runScript("  outs['X'] = np.arange(10.0)[::-1]\n"),
+        (std::vector<double>{9, 8, 7, 6, 5, 4, 3, 2, 1, 0}));
+
+    // Stride larger than an element
+    EXPECT_EQ(runScript("  outs['X'] = np.arange(20.0)[::2]\n"),
+        (std::vector<double>{0, 2, 4, 6, 8, 10, 12, 14, 16, 18}));
+
+    // Stride of zero
+    EXPECT_EQ(runScript("  outs['X'] = np.broadcast_to(7.0, 10)\n"),
+        std::vector<double>(10, 7));
+
+    // Two dimensions
+    EXPECT_EQ(runScript(
+        "  outs['X'] = np.arange(20.0).reshape(2, 10)[:, :5]\n"),
+        (std::vector<double>{0, 1, 2, 3, 4, 10, 11, 12, 13, 14}));
+}
+
+TEST_F(PythonFilterTest, noncontiguous_mask)
+{
+    EXPECT_EQ(runScript("  outs['Mask'] = (np.arange(10) < 3)[::-1]\n"),
+        (std::vector<double>{7, 8, 9}));
+
+    EXPECT_EQ(runScript(
+        "  mask = np.zeros(20, bool)\n"
+        "  mask[::2] = True\n"
+        "  outs['Mask'] = mask[::2]\n"),
+        (std::vector<double>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
+}
+
 TEST_F(PythonFilterTest, pipelineJSON)
 {
     PipelineManager manager;

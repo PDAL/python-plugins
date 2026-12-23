@@ -66,7 +66,7 @@ private:
     void extractData(PointViewPtr& view, PyObject *outArrays);
     PyObject *addArray(std::string const& name, uint8_t* data,
         Dimension::Type t, point_count_t count);
-    void *extractArray(PyObject *array, const std::string& name,
+    PyObject *extractArray(PyObject *array, const std::string& name,
         Dimension::Type dataType, size_t& arrSize);
     PointViewPtr maskData(PointViewPtr& view, PyObject *maskArray);
     void extractMetadata(MetadataNode stageMetadata);
