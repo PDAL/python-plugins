@@ -5,11 +5,21 @@ on:
     branches:
     - '*'
   push:
+    # Only push builds for main; PR branches are built by the
+    # pull_request event, so same-repo PRs don't run twice.
     branches:
-    - '*'
+    - main
   release:
     types:
       - published
+
+concurrency:
+  # Each PR gets its own group (keyed by PR number so same-named branches
+  # from different forks don't collide), and a new push to a PR cancels
+  # its in-progress run. Pushes to main and releases are never cancelled
+  # while in progress.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -21,16 +31,34 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     strategy:
-      fail-fast: true
+      # A macOS job that gets no runner must not cancel the others, or
+      # rerun-no-runner.yml can't tell that it was the only problem.
+      fail-fast: false
       matrix:
-        os: ['ubuntu-latest', 'macos-latest', 'windows-latest']
-        python-version: ['3.10', '3.11', '3.12', '3.13']
+        os: ['ubuntu-latest', 'windows-latest']
+        python-version: ['3.11', '3.12', '3.13']
         numpy-version: ['1.24', '2.1', '2.2']
         exclude:
           - python-version: '3.12'
             numpy-version: '1.24'
           - python-version: '3.13'
             numpy-version: '1.24'
+        include:
+          # The NumPy versions above don't support Python 3.14.
+          - os: 'ubuntu-latest'
+            python-version: '3.14'
+            numpy-version: '2.5'
+          - os: 'windows-latest'
+            python-version: '3.14'
+            numpy-version: '2.5'
+          # macOS runners are scarce, so only build the oldest and newest
+          # Python/NumPy combinations there.
+          - os: 'macos-latest'
+            python-version: '3.11'
+            numpy-version: '1.24'
+          - os: 'macos-latest'
+            python-version: '3.14'
+            numpy-version: '2.5'
 
     steps:
     - name: Check out
