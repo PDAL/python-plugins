@@ -44,7 +44,6 @@
 #include <pdal/util/FileUtils.hpp>
 #include <pdal/util/Utils.hpp>
 
-#include <memory>
 #include <sstream>
 #include <mutex>
 
@@ -122,10 +121,24 @@ EnvironmentPtr Environment::get()
         // If the interpreter is already initialized, we need to
         // grab the GIL and hold it before we go do any Python
         // stuff
-        std::unique_ptr<gil_scoped_acquire> acquire;
         if (Py_IsInitialized())
-            acquire.reset(new gil_scoped_acquire);
+        {
+            gil_scoped_acquire acquire;
+            g_environment = new Environment();
+            return;
+        }
 
+        // Creating the environment initializes the interpreter, which leaves
+        // this thread holding the GIL.  Release it, or no other thread could
+        // ever run Python.  Everything that uses Python acquires it again.
+        struct ReleaseGil
+        {
+            ~ReleaseGil()
+            {
+                if (Py_IsInitialized())
+                    PyEval_SaveThread();
+            }
+        } release;
         g_environment = new Environment();
     };
     std::call_once(flag, init);

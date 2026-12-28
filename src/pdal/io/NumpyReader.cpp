@@ -131,6 +131,7 @@ NumpyReader::~NumpyReader()
 void NumpyReader::setArray(PyObject* array)
 {
     plang::Environment::get();
+    plang::gil_scoped_acquire acquire;
     if (!PyArray_Check(array))
         throw pdal::pdal_error("object provided to setArray is not a python numpy array!");
 
