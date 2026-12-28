@@ -88,9 +88,14 @@ std::string readPythonString(PyObject* dict, const std::string& key)
     PyObject* o = PyDict_GetItemString(dict, key.c_str());
     if (o)
     {
+        // Either of these can fail, such as when a string contains a lone
+        // surrogate, which can't be encoded as UTF-8.
         PyObject* r = PyObject_Str(o);
-        if (r)
-            s = PyUnicode_AsUTF8AndSize(r, NULL);
+        const char *d = r ? PyUnicode_AsUTF8AndSize(r, NULL) : nullptr;
+        if (!d)
+            throw pdal::pdal_error("Unable to read '" + key +
+                "' of output metadata: " + pdal::plang::getTraceback());
+        s = d;
     }
     return s;
 }
@@ -298,10 +303,16 @@ PyObject *fromMetadata(MetadataNode m)
 }
 
 
-void addMetadata(PyObject *dict, MetadataNode m)
+static void addMetadata(PyObject *dict, MetadataNode m, int depth)
 {
+    // A dictionary can contain itself.
+    const int MaxDepth = 100;
+
     if (!dict)
         return;
+
+    if (depth > MaxDepth)
+        throw pdal::pdal_error("Output metadata is nested too deeply.");
 
     if (!PyDict_Check(dict))
         throw pdal::pdal_error("Output metadata must be in a dictionary.");
@@ -328,10 +339,16 @@ void addMetadata(PyObject *dict, MetadataNode m)
             for (Py_ssize_t i = 0; i < PyList_Size(submeta); ++i)
             {
                 PyObject* p = PyList_GetItem(submeta, i);
-                addMetadata(p, m);
+                addMetadata(p, m, depth + 1);
             }
         }
     }
+}
+
+
+void addMetadata(PyObject *dict, MetadataNode m)
+{
+    addMetadata(dict, m, 0);
 }
 
 int Environment::getPythonDataType(Dimension::Type t)

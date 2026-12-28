@@ -366,6 +366,29 @@ TEST_F(PythonFilterTest, output_name)
     EXPECT_THROW(runScript("  outs['\\ud800'] = ins['X']\n"), pdal_error);
 }
 
+// Metadata set by a script that can't be converted.
+TEST_F(PythonFilterTest, invalid_metadata)
+{
+    const std::string meta("  global out_metadata\n"
+        "  out_metadata = {'name': 'a', 'value': 'b'}\n");
+
+    EXPECT_EQ(runScript(meta).size(), 10u);
+
+    // A lone surrogate can't be encoded as UTF-8.
+    EXPECT_THROW(runScript(meta + "  out_metadata['value'] = '\\ud800'\n"),
+        pdal_error);
+    EXPECT_THROW(runScript(meta +
+        "  class C:\n"
+        "    def __str__(self): raise ValueError()\n"
+        "  out_metadata['value'] = C()\n"), pdal_error);
+    // Metadata that contains itself.
+    EXPECT_THROW(runScript(meta +
+        "  out_metadata['children'] = [out_metadata]\n"), pdal_error);
+
+    // Other tests use the same module.
+    runScript("  global out_metadata\n  del out_metadata\n");
+}
+
 TEST_F(PythonFilterTest, pipelineJSON)
 {
     PipelineManager manager;
