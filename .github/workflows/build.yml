@@ -80,19 +80,16 @@ jobs:
         environment-file: .github/environment.yml
 
     - name: Install Numpy ${{ matrix.numpy-version }}
-      shell: bash -l {0}
       run: |
         PYTHON=$(python -c 'import sys; print(sys.executable)')
         uv pip install --python "$PYTHON" --reinstall "numpy==${{ matrix.numpy-version }}.*"
 
     - name: Install
-      shell: bash -l {0}
       run: |
         PYTHON=$(python -c 'import sys; print(sys.executable)')
         uv pip install --python "$PYTHON" --no-build-isolation -Ccmake.define.WITH_TESTS=ON .
 
     - name: Test Unix
-      shell: bash -l {0}
       if: matrix.os != 'windows-latest'
       run: |
         export PYTHONHOME=$CONDA_PREFIX
@@ -105,7 +102,6 @@ jobs:
         $PDAL_DRIVER_PATH/pdal_io_numpy_test
 
     - name: Build Source Distribution
-      shell: bash -l {0}
       if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
 
       run: |
@@ -116,7 +112,6 @@ jobs:
 
     - name: Test Windows
       if: matrix.os == 'windows-latest'
-      shell: bash -l {0}
       env:
         EXT: ${{ matrix.os == 'windows-latest' && '.exe' || '' }}
       run: |
