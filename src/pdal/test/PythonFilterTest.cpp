@@ -44,6 +44,7 @@
 
 #include "../plang/Invocation.hpp"
 #include "../plang/Environment.hpp"
+#include "../plang/PyRef.hpp"
 
 #include <pdal/StageWrapper.hpp>
 
@@ -418,6 +419,42 @@ TEST_F(PythonFilterTest, other_thread)
     thread.join();
     EXPECT_EQ(result.get(),
         (std::vector<double>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}));
+}
+
+TEST_F(PythonFilterTest, reference_leaks)
+{
+    auto blocks = []
+    {
+        gil_scoped_acquire acquire;
+        PyObject *globals = PyModule_GetDict(PyImport_AddModule("__main__"));
+        PyRef result(PyRun_String("[__import__('gc').collect(), "
+            "__import__('sys').getallocatedblocks()][1]", Py_eval_input,
+            globals, globals));
+        return PyLong_AsLong(result.get());
+    };
+    auto run = []
+    {
+        runScript("  global out_metadata\n"
+            "  out_metadata = {'name': 'a', 'value': 'b'}\n"
+            "  outs['X'] = ins['X'] + 1\n");
+        runScript("  outs['Mask'] = ins['X'] > 5\n");
+        EXPECT_THROW(runScript("  raise ValueError()\n"), pdal_error);
+        EXPECT_THROW(runScript("  return 7\n"), pdal_error);
+        EXPECT_THROW(runSource("raise ValueError()\n"), pdal_error);
+    };
+
+    // The number of blocks grows until Python has filled its caches, but if
+    // there's a leak it grows by at least one for each run, forever.
+    const int NumRuns = 50;
+    long growth = NumRuns;
+    for (int i = 0; i < 20 && growth >= NumRuns; ++i)
+    {
+        const long count = blocks();
+        for (int j = 0; j < NumRuns; ++j)
+            run();
+        growth = blocks() - count;
+    }
+    EXPECT_LT(growth, NumRuns);
 }
 
 TEST_F(PythonFilterTest, pipelineJSON)
