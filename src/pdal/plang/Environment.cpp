@@ -214,6 +214,11 @@ std::string getTraceback()
             throw pdal::pdal_error("Invalid traceback function.");
 
         // create an argument for "format exception"
+        // The tuple takes a reference to each item.  Keep our own, as they're
+        // released below.
+        Py_XINCREF(type);
+        Py_XINCREF(value);
+        Py_XINCREF(traceback);
         PyObject* args = PyTuple_New(3);
         PyTuple_SetItem(args, 0, type);
         PyTuple_SetItem(args, 1, value);
