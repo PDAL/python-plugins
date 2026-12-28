@@ -120,11 +120,24 @@ namespace plang
 {
 Invocation::Invocation(const Script& script, MetadataNode m,
         const std::string& pdalArgs) :
-    m_script(script), m_inputMetadata(m), m_pdalargs(pdalArgs)
+    m_function(nullptr), m_script(script), m_module(nullptr),
+    m_inputMetadata(m), m_pdalargs(pdalArgs)
 {
     Environment::get();
     gil_scoped_acquire acquire;
     compile();
+}
+
+
+Invocation::~Invocation()
+{
+    // There's nothing to release if the interpreter has already shut down.
+    if (!Py_IsInitialized())
+        return;
+
+    gil_scoped_acquire acquire;
+    Py_XDECREF(m_function);
+    Py_XDECREF(m_module);
 }
 
 
@@ -146,8 +159,11 @@ void Invocation::compile()
     if (!dictionary)
         throw pdal_error("Unable to fetch module dictionary");
 
-    // Owned by the module through the dictionary.
+    // Borrowed from the module.  The module can release it at any time, such as
+    // when another script with the same module name replaces it, so take a
+    // reference.
     m_function = PyDict_GetItemString(dictionary, m_script.function());
+    Py_XINCREF(m_function);
     if (!m_function)
     {
         std::ostringstream oss;

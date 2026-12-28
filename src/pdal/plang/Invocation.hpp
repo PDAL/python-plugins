@@ -53,11 +53,11 @@ public:
     Invocation(const Script&, MetadataNode m, const std::string& pdalArgs);
     Invocation& operator=(Invocation const& rhs) = delete;
     Invocation(const Invocation& other) = delete;
-    ~Invocation()
-    {}
+    ~Invocation();
 
     bool execute(PointViewPtr& v, MetadataNode stageMetadata);
 
+    // Function to call.  We hold a reference.
     PyObject* m_function;
 
 private:
@@ -72,8 +72,8 @@ private:
 
     Script m_script;
 
+    // Module containing the function.  We hold a reference.
     PyObject* m_module;
-    // Pointer to the function in the module.  Owned by the module.
 
     MetadataNode m_inputMetadata;
     std::string m_pdalargs;
