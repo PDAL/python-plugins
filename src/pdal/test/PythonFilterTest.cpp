@@ -457,6 +457,22 @@ TEST_F(PythonFilterTest, reference_leaks)
     EXPECT_LT(growth, NumRuns);
 }
 
+// Output arrays that aren't in native byte order.
+TEST_F(PythonFilterTest, output_byte_order)
+{
+    const std::vector<double> expected {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+
+    EXPECT_EQ(runScript("  outs['X'] = np.arange(10, dtype='>f8')\n"),
+        expected);
+    EXPECT_EQ(runScript("  outs['X'] = np.arange(10, dtype='<f8')\n"),
+        expected);
+    // Also not contiguous
+    EXPECT_EQ(runScript("  outs['X'] = np.arange(20, dtype='>f8')[::2] / 2\n"),
+        expected);
+    EXPECT_EQ(runScript(
+        "  outs['X'] = np.arange(9, -1, -1, dtype='>f8')[::-1]\n"), expected);
+}
+
 TEST_F(PythonFilterTest, pipelineJSON)
 {
     PipelineManager manager;
