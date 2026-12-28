@@ -31,8 +31,7 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     strategy:
-      # A macOS job that gets no runner must not cancel the others, or
-      # rerun-no-runner.yml can't tell that it was the only problem.
+      # Let the other jobs finish when one fails or gets no runner.
       fail-fast: false
       matrix:
         os: ['ubuntu-latest', 'windows-latest']
@@ -53,10 +52,10 @@ jobs:
             numpy-version: '2.5'
           # macOS runners are scarce, so only build the oldest and newest
           # Python/NumPy combinations there.
-          - os: 'macos-latest'
+          - os: 'macos-15'
             python-version: '3.11'
             numpy-version: '1.24'
-          - os: 'macos-latest'
+          - os: 'macos-15'
             python-version: '3.14'
             numpy-version: '2.5'
 
