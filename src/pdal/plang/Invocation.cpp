@@ -36,6 +36,7 @@
 
 #include <pdal/util/Algorithm.hpp>
 
+#include <cstring>
 #include <memory>
 
 #define NO_IMPORT_ARRAY
@@ -270,6 +271,12 @@ PyObject *Invocation::extractArray(PyObject *array, std::string const& name,
 
     PyArray_Descr *dtype = PyArray_DESCR(arr);
 
+    // Other types can have the size of a dimension's type.  In particular, the
+    // elements of an object array are pointers.
+    if (!strchr("biuf", dtype->kind))
+        throw pdal_error("Plang output variable '" + name +
+            "' is not a numeric array.");
+
     npy_intp nDims = PyArray_NDIM(arr);
     npy_intp* shape = PyArray_SHAPE(arr);
     npy_intp nPoints(1);
@@ -417,6 +424,9 @@ PyObject *Invocation::prepareData(PointViewPtr& view)
 PointViewPtr Invocation::maskData(PointViewPtr& view, PyObject *maskArray)
 {
     PointViewPtr outView = view->makeNew();
+
+    if (!PyArray_Check(maskArray))
+        throw pdal_error("Mask array must be a vector of boolean values.");
 
     PyArrayObject* arr = (PyArrayObject*)maskArray;
 
