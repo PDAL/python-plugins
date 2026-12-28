@@ -358,6 +358,14 @@ TEST_F(PythonFilterTest, function_arguments)
     EXPECT_THROW(runSource("myfunc = int\n"), pdal_error);
 }
 
+TEST_F(PythonFilterTest, output_name)
+{
+    EXPECT_THROW(runScript("  outs[1] = ins['X']\n"), pdal_error);
+    EXPECT_THROW(runScript("  outs[None] = ins['X']\n"), pdal_error);
+    // A lone surrogate can't be encoded as UTF-8.
+    EXPECT_THROW(runScript("  outs['\\ud800'] = ins['X']\n"), pdal_error);
+}
+
 TEST_F(PythonFilterTest, pipelineJSON)
 {
     PipelineManager manager;

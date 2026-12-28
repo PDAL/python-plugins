@@ -92,7 +92,11 @@ pdal::StringList dictKeys(PyObject *arrays)
     {
         while (PyDict_Next(arrays, &pos, &key, &value))
         {
+            // Fails if the key isn't a string or can't be encoded.
             PyObject *utf8 = PyUnicode_AsUTF8String(key);
+            if (!utf8)
+                throw pdal::pdal_error("Invalid name of output array: " +
+                    pdal::plang::getTraceback());
             const char* p = PyBytes_AsString(utf8);
             if (p)
                 keys.push_back(p);
