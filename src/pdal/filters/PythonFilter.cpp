@@ -57,6 +57,25 @@ static PluginInfo const s_info
 
 CREATE_SHARED_STAGE(PythonFilter, s_info)
 
+namespace
+{
+
+// Send Python's stdout to a stage's log while its script runs.  The log can be
+// destroyed once the stage is done, and Stage::done() isn't called if the
+// script fails, so always restore stdout before returning to PDAL.
+class StdoutRedirect
+{
+public:
+    StdoutRedirect(std::ostream *out)
+    { plang::Environment::get()->set_stdout(out); }
+    ~StdoutRedirect()
+    { plang::Environment::get()->reset_stdout(); }
+    StdoutRedirect(const StdoutRedirect&) = delete;
+    StdoutRedirect& operator=(const StdoutRedirect&) = delete;
+};
+
+} // unnamed namespace
+
 struct PythonFilter::Args
 {
     std::string m_module;
@@ -133,9 +152,7 @@ void PythonFilter::ready(PointTableRef table)
 {
     if (m_args->m_source.empty())
         m_args->m_source = FileUtils::readFileIntoString(m_args->m_scriptFile);
-    std::ostream *out = log()->getLogStream();
-    plang::EnvironmentPtr env = plang::Environment::get();
-    env->set_stdout(out);
+    StdoutRedirect redirect(log()->getLogStream());
     m_script.reset(new plang::Script(m_args->m_source, m_args->m_module,
         m_args->m_function));
 	m_pythonMethod.reset(new plang::Invocation(*m_script, table.metadata(),
@@ -149,17 +166,12 @@ PointViewSet PythonFilter::run(PointViewPtr view)
         " processing " << (int)view->size() << " points." << std::endl;
 
     plang::gil_scoped_acquire acquire;
+    StdoutRedirect redirect(log()->getLogStream());
     m_pythonMethod->execute(view, getMetadata());
 
     PointViewSet viewSet;
     viewSet.insert(view);
     return viewSet;
-}
-
-
-void PythonFilter::done(PointTableRef table)
-{
-    static_cast<plang::Environment*>(plang::Environment::get())->reset_stdout();
 }
 
 } // namespace pdal

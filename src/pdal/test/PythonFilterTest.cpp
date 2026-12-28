@@ -141,7 +141,8 @@ namespace
 
 // Run a script on views of ten points whose X is 0 through 9 and return the X
 // values.
-std::vector<double> runSource(const std::string& source, size_t numViews = 1)
+std::vector<double> runSource(const std::string& source, size_t numViews = 1,
+    LogPtr log = LogPtr())
 {
     Options readerOps;
     readerOps.add("bounds", BOX3D(0.0, 0.0, 0.0, 9.0, 9.0, 9.0));
@@ -159,6 +160,8 @@ std::vector<double> runSource(const std::string& source, size_t numViews = 1)
     if (!filter)
         throw pdal::pdal_error("Unable to create filters.python");
     filter->setOptions(opts);
+    if (log)
+        filter->setLog(log);
     for (size_t i = 0; i < numViews; ++i)
     {
         readers.emplace_back(new FauxReader);
@@ -276,6 +279,48 @@ TEST_F(PythonFilterTest, exception_references)
     }
     EXPECT_EQ(Py_REFCNT(error), count);
     PyRun_SimpleString("del error");
+}
+
+// Python's stdout isn't sent to a filter's log once the filter is done.
+TEST_F(PythonFilterTest, restore_stdout)
+{
+    std::ostringstream out;
+    LogPtr log(Log::makeLog("", &out));
+
+    // Make sys.stdout the only reference to the original stream.
+    auto python = [](const std::string& source)
+    {
+        gil_scoped_acquire acquire;
+        return PyRun_SimpleString(source.c_str());
+    };
+    ASSERT_EQ(python("import io, sys\nsys.stdout = io.StringIO()\n"), 0);
+
+    runSource("import sys\n"
+        "def myfunc(ins,outs):\n"
+        "  print('success')\n"
+        "  sys.kept = sys.stdout\n"
+        "  return True\n", 1, log);
+    EXPECT_NE(out.str().find("success"), std::string::npos);
+    EXPECT_EQ(python("assert type(sys.stdout) is io.StringIO\n"
+        "print('after')\n"
+        "sys.kept.write('after')\n"
+        "sys.kept.flush()\n"), 0);
+
+    // The function fails.
+    EXPECT_THROW(runSource("def myfunc(ins,outs):\n"
+        "  print('failure')\n"
+        "  raise ValueError()\n", 1, log), pdal_error);
+    EXPECT_NE(out.str().find("failure"), std::string::npos);
+    EXPECT_EQ(python("assert type(sys.stdout) is io.StringIO\n"
+        "print('after')\n"), 0);
+
+    // The script fails when it's loaded.
+    EXPECT_THROW(runSource("raise ValueError()\n", 1, log), pdal_error);
+    EXPECT_EQ(python("assert type(sys.stdout) is io.StringIO\n"
+        "print('after')\n"), 0);
+
+    EXPECT_EQ(out.str().find("after"), std::string::npos);
+    python("sys.stdout = sys.__stdout__\ndel sys.kept\n");
 }
 
 TEST_F(PythonFilterTest, pipelineJSON)
