@@ -64,8 +64,7 @@ private:
     void compile();
     PyObject *prepareData(PointViewPtr& view);
     void extractData(PointViewPtr& view, PyObject *outArrays);
-    PyObject *addArray(std::string const& name, uint8_t* data,
-        Dimension::Type t, point_count_t count);
+    PyObject *newArray(Dimension::Type t, point_count_t count);
     PyObject *extractArray(PyObject *array, const std::string& name,
         Dimension::Type dataType, size_t& arrSize);
     PointViewPtr maskData(PointViewPtr& view, PyObject *maskArray);
@@ -75,10 +74,6 @@ private:
 
     PyObject* m_module;
     // Pointer to the function in the module.  Owned by the module.
-
-    // Pointers to numpy arrays and contained data buffers for cleanup.
-    std::vector<PyObject*> m_pyInputArrays;
-    std::vector<void *> m_numpyBuffers;
 
     MetadataNode m_inputMetadata;
     std::string m_pdalargs;
